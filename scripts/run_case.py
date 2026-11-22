@@ -49,6 +49,13 @@ def _snapshot(_directory, _launcher_pid, _workload_pid):
 
 def _run_case(_args):
     _root = Path(__file__).resolve().parents[1]
+    _architecture = os.uname().machine.lower()
+    _binary_name = {"x86_64": "agent-leak-app-x86", "aarch64": "agent-leak-app-arm64", "arm64": "agent-leak-app-arm64"}.get(_architecture)
+    if _binary_name is None:
+        raise RuntimeError(f"지원하지 않는 Linux 아키텍처: {_architecture}")
+    _binary = _root / "bin" / _binary_name
+    if not _binary.is_file():
+        raise FileNotFoundError(f"제공 실행 파일을 배치하세요: {_binary}")
     if os.geteuid() == 0 or not os.environ.get("AGENT_HOME"):
         raise RuntimeError("일반 사용자로 prepare.sh를 먼저 적용하세요.")
     with socket.socket() as _socket:
@@ -64,7 +71,8 @@ def _run_case(_args):
                  "MULTI_THREAD_ENABLE": _args.threads, "manual_stop": False,
                  "interval_seconds": _args.interval, "capture_mode": "pty",
                  "python_version": sys.version.split()[0], "kernel": os.uname().release,
-                 "binary_sha256": hashlib.sha256((_root / "bin/agent-leak-app-x86").read_bytes()).hexdigest()}
+                 "architecture": _architecture, "binary_name": _binary_name,
+                 "binary_sha256": hashlib.sha256(_binary.read_bytes()).hexdigest()}
     _started = time.monotonic()
     _monitor = None
     _top = None
@@ -72,7 +80,7 @@ def _run_case(_args):
     with (_directory / "app.log").open("wb") as _log, (_directory / "monitor.csv").open("w", encoding="utf-8", newline="") as _csv:
         _master, _slave = pty.openpty()
         os.set_blocking(_master, False)
-        _process = subprocess.Popen([str(_root / "bin/agent-leak-app-x86")], env=_environment,
+        _process = subprocess.Popen([str(_binary)], env=_environment,
                                     stdout=_slave, stderr=subprocess.STDOUT, start_new_session=True)
         os.close(_slave)
         _workload_pid = _process.pid

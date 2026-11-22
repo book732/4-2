@@ -117,6 +117,7 @@ PDF 5~6페이지의 스케줄링 추론은 선택 과제다. 예시의 Round-Rob
 - `scripts/prepare.sh`: 환경변수 검사, 런타임 디렉터리·과제용 키 파일 준비
 - `scripts/monitor.sh`, `scripts/monitor.py`: Linux `/proc`에서 PID별 CPU·RSS를 CSV로 수집
 - `scripts/run_case.py`: 실제 작업 PID 탐색, 제한 시간 실험, 원본 증거 수집과 수동 종료 표시
+- `Dockerfile`, `scripts/test_mac.sh`: Intel·Apple Silicon Mac의 Linux 컨테이너 테스트 절차
 - `reports/01-oom.md`, `02-cpu.md`, `03-deadlock.md`: 실측 기반 보고서 3종과 검증 한계
 - `evidence/`: 보고서 근거인 실행별 원본 로그, Git에 포함
 - `bin/`: 제공받은 실행 파일 배치, 기본 Git 제외
@@ -127,7 +128,7 @@ PDF 5~6페이지의 스케줄링 추론은 선택 과제다. 예시의 Round-Rob
 
 ## 환경과 실행
 
-일반 사용자 Linux 셸에서 프로젝트 루트로 이동한다. WSL에서 현재 프로젝트 경로는 `/mnt/d/Codissey/4-2`다. 아래 명령 예시는 실제 Linux에서 실행해야 한다. 현재 Windows 호스트는 x86-64이므로 배치된 `bin/agent-leak-app-x86`을 사용한다. ARM64 Linux에서는 실행 명령의 경로를 `bin/agent-leak-app-arm64`로 바꾼다. 두 파일은 ELF 64비트 Linux 실행 파일이며 Windows에서 직접 실행하지 않는다.
+일반 사용자 Linux 셸에서 프로젝트 루트로 이동한다. WSL에서 현재 프로젝트 경로는 `/mnt/d/Codissey/4-2`다. 아래 명령 예시는 실제 Linux에서 실행해야 한다. 현재 Windows 호스트는 x86-64이므로 배치된 `bin/agent-leak-app-x86`을 사용한다. 수집기는 Linux 아키텍처를 확인해 x86-64에서는 `agent-leak-app-x86`, ARM64에서는 `agent-leak-app-arm64`를 선택한다. 두 파일은 ELF 64비트 Linux 실행 파일이며 Windows·macOS에서 직접 실행하지 않는다.
 
 ```bash
 source scripts/prepare.sh
@@ -178,3 +179,44 @@ bash -n scripts/monitor.sh
 ```
 
 Windows에서는 관제 계산 테스트를 실행할 수 있다. 터미널 수집 테스트와 `/proc` 실측은 Linux에서 실행한다. 관제 6개·터미널 수집 2개, 총 8개 테스트가 통과했다. 보고서와 원본 증거를 Git에 함께 포함하며 `.gitattributes`로 증거 파일의 줄바꿈 변환을 비활성화했다. `.runtime/`의 키 파일과 `bin/`의 제공 실행 파일은 제외한다. 저장소를 새로 받으면 제공 실행 파일을 별도로 배치해야 한다.
+
+## Mac에서 테스트하기
+
+제공 ARM64 파일도 Linux용 ELF이므로 Apple Silicon의 macOS에서 직접 실행하지 않는다. [Docker Desktop for Mac](https://docs.docker.com/desktop/setup/install/mac-install/)을 Mac 칩에 맞게 설치하고 실행한 뒤 Linux 컨테이너에서 테스트한다. 컨테이너는 Mac 사용자의 UID/GID와 일치하는 일반 사용자로 실행되며 앱 포트를 Mac에 공개하지 않는다.
+
+프로젝트가 없다면 `git clone https://github.com/book732/4-2.git`으로 받은 뒤 프로젝트 폴더로 이동한다. 비공개 저장소이므로 book732 계정 또는 접근 권한이 있는 계정의 GitHub 인증이 필요하다. 이미 받았다면 `git pull --ff-only`로 업데이트한다.
+
+### 1. 수집 도구 테스트 8개
+
+프로젝트 루트의 Mac 터미널에서 `bash scripts/test_mac.sh`를 실행한다. 최초 실행은 Ubuntu 이미지와 도구를 다운로드해 시간이 걸릴 수 있으며 이후에는 Docker 빌드 캐시를 사용한다. 성공 기준은 관제 6개와 터미널 수집 2개에 각각 `OK`가 출력되는 것이다. 이 단계에는 제공 바이너리가 필요 없고 실제 장애를 실행하지 않는다.
+
+### 2. 실제 장애 실험
+
+과제의 `agent-app-leak.zip`을 별도로 받아 압축을 풀고, 원래 이름을 유지한 `agent-leak-app-x86`와 `agent-leak-app-arm64`를 `bin/`에 넣는다. Git에는 실행 파일이 포함되지 않는다. 실행 권한은 Mac 터미널에서 `chmod u+x bin/agent-leak-app-x86 bin/agent-leak-app-arm64`로 설정한다.
+
+| Mac 칩 | 기본 Linux 컨테이너 | 자동 선택 파일 |
+| --- | --- | --- |
+| Intel | x86-64 | agent-leak-app-x86 |
+| Apple Silicon | ARM64 | agent-leak-app-arm64 |
+
+아래 함수를 Mac 터미널에 정의한 뒤 `_compare_memory`를 실행하면 메모리 변경 전후를 순서대로 수집한다.
+
+```bash
+_compare_memory() {
+    bash scripts/test_mac.sh oom-before --memory 256 --cpu 30 --threads false --seconds 90 --interval 1 &&
+    bash scripts/test_mac.sh oom-after --memory 512 --cpu 30 --threads false --seconds 90 --interval 1
+}
+```
+
+다른 케이스도 `bash scripts/test_mac.sh` 뒤에 다음 인자를 붙여 한 번에 하나씩 실행한다.
+
+| 케이스 | 전달할 인자 |
+| --- | --- |
+| CPU Before | cpu-before --memory 512 --cpu 100 --threads false --seconds 60 --interval 0.1 |
+| CPU After | cpu-after --memory 512 --cpu 30 --threads false --seconds 60 --interval 0.1 |
+| Deadlock Before | deadlock-before --memory 512 --cpu 30 --threads true --seconds 45 --interval 1 |
+| Deadlock After | deadlock-after --memory 512 --cpu 30 --threads false --seconds 45 --interval 1 |
+
+컨테이너의 `/workspace`는 Mac 프로젝트 폴더에 연결되므로 로그는 Mac의 `evidence/`에 남는다. 같은 쌍은 한 설정만 변경하고 Docker 자원 할당도 고정한다. [다른 아키텍처의 에뮬레이션](https://docs.docker.com/build/building/multi-platform/)은 CPU 측정에 영향을 줄 수 있으므로 기본 네이티브 플랫폼을 사용한다. Docker의 CPU 제한 옵션과 앱의 `CPU_MAX_OCCUPY`는 별개다.
+
+현재 보고서 수치는 기존 x86-64 WSL 실험 결과다. Mac에서 새로 측정한 값은 별도 증거로 기록한다. Mac Docker 및 ARM64 바이너리의 실제 실행 검증은 아직 수행하지 않았다.
