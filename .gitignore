@@ -4,3 +4,4 @@ __pycache__/
 .runtime/
 bin/*
 !bin/.gitkeep
+/agent-app-leak.zip

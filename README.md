@@ -104,7 +104,7 @@ RSS는 `rss_pages × page_size ÷ 1024`로 KiB로 변환한다. CPU는 `CPU tick
 | 60초·90초에 종료됐다는 것은 다시 장애가 난 것인가? | After는 관측 제한으로 수집기가 종료했다. metadata.json의 manual_stop=true가 이를 구분한다. 해당 시점까지 생존했다는 의미다. |
 | -15라는 종료 코드만 보면 Watchdog인지 알 수 있나? | SIGTERM 사실만 알 수 있다. Watchdog 메시지와 manual_stop=false를 함께 확인했다. 수동 종료도 -15일 수 있다. |
 | CPU가 낮고 로그가 멈추면 모두 데드락인가? | 정상적인 유휴·I/O 대기도 가능하다. 이번에는 상호 자원 보유·BLOCKED 로그와 futex 대기를 함께 확인했다. |
-| 테스트 8개가 장애 재현 8회라는 뜻인가? | 아니다. 6개는 관제 파싱·계산, 2개는 터미널 출력 수집 검증이다. 실제 실행은 기동 확인 1회와 비교 실험 9회이며, 최종 보고서의 근거는 그중 6회다. |
+| 단위 테스트 수가 장애 재현 횟수인가? | 아니다. 현재 12개는 관제 6개·터미널 수집 2개·자동 준비 및 실패 판정 4개 검증이다. 기존 보고서의 실제 실행은 기동 확인 1회와 비교 9회이며, 최종 근거는 그중 6회다. 자동 실행의 새 실험은 실행별로 별도 기록한다. |
 
 마무리에서는 다음과 같이 설명한다.
 
@@ -117,12 +117,15 @@ PDF 5~6페이지의 스케줄링 추론은 선택 과제다. 예시의 Round-Rob
 - `scripts/prepare.sh`: 환경변수 검사, 런타임 디렉터리·과제용 키 파일 준비
 - `scripts/monitor.sh`, `scripts/monitor.py`: Linux `/proc`에서 PID별 CPU·RSS를 CSV로 수집
 - `scripts/run_case.py`: 실제 작업 PID 탐색, 제한 시간 실험, 원본 증거 수집과 수동 종료 표시
+- `scripts/run_suite.py`: ZIP·실행 권한 준비, 테스트 및 비교 6회 자동 실행, 결과 검증·요약
 - `Dockerfile`, `scripts/test_mac.sh`: Intel·Apple Silicon Mac의 Linux 컨테이너 테스트 절차
+- `test_mac.command`: Mac에서 더블클릭으로 전체 자동 실행
 - `reports/01-oom.md`, `02-cpu.md`, `03-deadlock.md`: 실측 기반 보고서 3종과 검증 한계
 - `evidence/`: 보고서 근거인 실행별 원본 로그, Git에 포함
 - `bin/`: 제공받은 실행 파일 배치, 기본 Git 제외
 - `tests/test_monitor.py`: 관제 파싱·단위 계산 검증
 - `tests/test_run_case.py`: Linux 비차단 터미널 수집·SIGTERM 직전 출력 보존 검증
+- `tests/test_suite.py`: 필요한 ZIP 항목만 추출하는지, 입력 누락·잘못된 파일을 구분하는지 검증
 
 외부 Python 패키지는 필요 없다. Linux 실행 환경에는 Bash, Python 3, procfs, `ps`·`top`·`ss`가 필요하다. 실행 파일 자체의 의존성은 제공 패키지에서 별도로 확인한다.
 
@@ -174,11 +177,12 @@ CPU는 두 관측 사이의 프로세스 user+system CPU tick 증가량을 실�
 ```bash
 python3 tests/test_monitor.py
 python3 tests/test_run_case.py
+python3 tests/test_suite.py
 bash -n scripts/prepare.sh
 bash -n scripts/monitor.sh
 ```
 
-Windows에서는 관제 계산 테스트를 실행할 수 있다. 터미널 수집 테스트와 `/proc` 실측은 Linux에서 실행한다. 관제 6개·터미널 수집 2개, 총 8개 테스트가 통과했다. 보고서와 원본 증거를 Git에 함께 포함하며 `.gitattributes`로 증거 파일의 줄바꿈 변환을 비활성화했다. `.runtime/`의 키 파일과 `bin/`의 제공 실행 파일은 제외한다. 저장소를 새로 받으면 제공 실행 파일을 별도로 배치해야 한다.
+Windows에서는 관제 계산 테스트를 실행할 수 있다. 터미널 수집·자동 준비 테스트와 `/proc` 실측은 Linux에서 실행한다. 관제 6개·터미널 수집 2개·자동 준비 및 실패 판정 4개, 총 12개 테스트를 실행한다. 보고서와 원본 증거를 Git에 함께 포함하며 `.gitattributes`로 증거 파일의 줄바꿈 변환을 비활성화했다. `.runtime/`의 키 파일과 `bin/`의 제공 실행 파일·ZIP은 제외한다.
 
 ## Mac에서 테스트하기
 
@@ -186,29 +190,38 @@ Windows에서는 관제 계산 테스트를 실행할 수 있다. 터미널 수�
 
 프로젝트가 없다면 `git clone https://github.com/book732/4-2.git`으로 받은 뒤 프로젝트 폴더로 이동한다. 비공개 저장소이므로 book732 계정 또는 접근 권한이 있는 계정의 GitHub 인증이 필요하다. 이미 받았다면 `git pull --ff-only`로 업데이트한다.
 
-### 1. 수집 도구 테스트 8개
+### 한 번 실행해 전체 테스트 진행
 
-프로젝트 루트의 Mac 터미널에서 `bash scripts/test_mac.sh`를 실행한다. 최초 실행은 Ubuntu 이미지와 도구를 다운로드해 시간이 걸릴 수 있으며 이후에는 Docker 빌드 캐시를 사용한다. 성공 기준은 관제 6개와 터미널 수집 2개에 각각 `OK`가 출력되는 것이다. 이 단계에는 제공 바이너리가 필요 없고 실제 장애를 실행하지 않는다.
+준비할 것은 Docker Desktop 설치와 제공 ZIP뿐이다. `agent-app-leak.zip`을 Mac의 다운로드 폴더(`~/Downloads`) 또는 프로젝트 `bin/`에 넣는다. 이미 대응 실행 파일이 `bin/`에 있으면 ZIP은 없어도 된다. ZIP을 직접 풀거나 실행 권한을 수동 설정할 필요는 없다.
 
-### 2. 실제 장애 실험
+Finder에서 프로젝트의 **`test_mac.command`를 더블클릭**하거나, 프로젝트 터미널에서 **`bash scripts/test_mac.sh`**를 실행한다. Docker Desktop이 설치되어 있지만 꺼져 있다면 자동으로 시작을 요청하고 준비를 기다린다. 기본 실행과 `bash scripts/test_mac.sh --all`은 동일하다.
 
-과제의 `agent-app-leak.zip`을 별도로 받아 압축을 풀고, 원래 이름을 유지한 `agent-leak-app-x86`와 `agent-leak-app-arm64`를 `bin/`에 넣는다. Git에는 실행 파일이 포함되지 않는다. 실행 권한은 Mac 터미널에서 `chmod u+x bin/agent-leak-app-x86 bin/agent-leak-app-arm64`로 설정한다.
+자동 진행 순서는 다음과 같다.
+
+1. Mac 사용자 UID/GID에 맞는 Ubuntu 테스트 이미지를 준비한다. 최초 다운로드 이후에는 Docker 빌드 캐시를 사용한다.
+2. 수집·자동 준비·실패 판정 테스트 12개를 실행한다.
+3. 현재 Linux 아키텍처에 맞는 파일만 ZIP에서 읽어 `bin/`에 배치하고, ELF 형식·아키텍처와 실행 권한을 확인한다. 기존 파일을 임의로 교체하지 않는다.
+4. OOM 256/512MB, CPU 100/30, Deadlock true/false의 비교 6회를 순서대로 실행한다.
+5. 종료·복구 메시지와 관제 자료를 검증하고 JSON·Markdown 결과 요약을 남긴다.
+
+실험의 최대 관측 시간 합계는 390초이며, 자체 종료되는 케이스는 더 일찍 끝난다. 이미지 준비 시간을 제외하고 보통 약 5~7분을 예상한다. 각 실험은 순서대로 실행하며 같은 프로젝트의 자동 실행 중복은 잠금으로 차단한다.
 
 | Mac 칩 | 기본 Linux 컨테이너 | 자동 선택 파일 |
 | --- | --- | --- |
 | Intel | x86-64 | agent-leak-app-x86 |
 | Apple Silicon | ARM64 | agent-leak-app-arm64 |
 
-아래 함수를 Mac 터미널에 정의한 뒤 `_compare_memory`를 실행하면 메모리 변경 전후를 순서대로 수집한다.
+### 결과 확인과 실패 구분
 
-```bash
-_compare_memory() {
-    bash scripts/test_mac.sh oom-before --memory 256 --cpu 30 --threads false --seconds 90 --interval 1 &&
-    bash scripts/test_mac.sh oom-after --memory 512 --cpu 30 --threads false --seconds 90 --interval 1
-}
-```
+결과는 Mac 프로젝트의 `evidence/suite-실행시각/summary.md`와 `summary.json`에 저장되고, 종료 시 경로가 출력된다. 기본 테스트 출력은 같은 폴더의 `unit-tests.log`, 실제 실험 원본은 케이스별 `evidence/` 폴더에 남는다.
 
-다른 케이스도 `bash scripts/test_mac.sh` 뒤에 다음 인자를 붙여 한 번에 하나씩 실행한다.
+완료 상태가 **전체 통과**, 케이스가 **6개 통과**, 실행 종료 코드가 **0**이면 자동 검증에 성공한 것이다. 예상 장애 메시지가 없거나 변경 후 예상보다 일찍 종료되면 통과로 처리하지 않고 중단 원인을 요약에 기록한다. 완료된 케이스와 실패 케이스의 증거는 보존한다. 수집기가 관측 제한으로 종료한 경우와 앱 자체 종료는 구분한다.
+
+자동 판정은 이전 실험의 수치를 그대로 재현했는지를 검사하는 것이 아니라, 기동·관제 성공과 케이스별 종료·복구·진행 근거를 확인한다. CPU 설정값은 프로세스 전체의 OS 사용률 상한이 아니므로 다른 작업을 포함한 전체 CPU가 정확히 30% 이하라고 가정하지 않는다.
+
+### 기본 테스트 또는 특정 케이스만 실행
+
+`bash scripts/test_mac.sh --unit`은 바이너리 없이 단위 테스트 12개만 실행한다. 특정 실험은 기존처럼 `bash scripts/test_mac.sh` 뒤에 다음 인자를 전달한다. 개별 실행 모드에서는 대응 바이너리가 `bin/`에 준비되어 있어야 한다.
 
 | 케이스 | 전달할 인자 |
 | --- | --- |

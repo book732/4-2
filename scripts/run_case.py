@@ -47,13 +47,18 @@ def _snapshot(_directory, _launcher_pid, _workload_pid):
             subprocess.run(_command, stdout=_output, stderr=subprocess.STDOUT, check=False, timeout=5)
 
 
-def _run_case(_args):
-    _root = Path(__file__).resolve().parents[1]
+def _select_binary(_root):
     _architecture = os.uname().machine.lower()
     _binary_name = {"x86_64": "agent-leak-app-x86", "aarch64": "agent-leak-app-arm64", "arm64": "agent-leak-app-arm64"}.get(_architecture)
     if _binary_name is None:
         raise RuntimeError(f"지원하지 않는 Linux 아키텍처: {_architecture}")
-    _binary = _root / "bin" / _binary_name
+    return _root / "bin" / _binary_name, _architecture
+
+
+def _run_case(_args):
+    _root = Path(__file__).resolve().parents[1]
+    _binary, _architecture = _select_binary(_root)
+    _binary_name = _binary.name
     if not _binary.is_file():
         raise FileNotFoundError(f"제공 실행 파일을 배치하세요: {_binary}")
     if os.geteuid() == 0 or not os.environ.get("AGENT_HOME"):
@@ -157,6 +162,7 @@ def _run_case(_args):
     print(_directory, flush=True)
     print(json.dumps(_metadata), flush=True)
     print("\n".join((_directory / "app.log").read_text(encoding="utf-8", errors="replace").splitlines()[-30:]), flush=True)
+    return _directory
 
 
 def _main():
